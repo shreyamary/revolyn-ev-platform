@@ -1,92 +1,83 @@
 # Revolyn: EV booking and battery provider platform
 
-A local web app (customer and admin) with a multi-agent LLM assistant. Vehicle booking, battery search,
-problem reports, rule questions and battery reservation work both on screen and in natural language.
+A local web app for customers and administrators, with a multi-agent LLM assistant. Every workflow works
+both on screen and in natural language, using one SQLite database.
 
-## Technology
-Python standard library web server, SQLite, plain HTML/CSS/JavaScript, Ollama (`qwen3.5:4b`), scrypt
-password hashing, cookie sessions. No pip packages, no paid API, no CDN. Leaflet 1.9.4 is included in `static/vendor`; map images come from OpenStreetMap and need internet.
+Runs locally and free: Python standard library, SQLite, plain HTML/CSS/JavaScript and Ollama
+(`qwen3.5:4b`). No pip packages, no paid API, no API key.
 
-## Setup and run (PowerShell)
-1. Install Python 3.10+ and [Ollama](https://ollama.com).
-2. `ollama pull qwen3.5:4b` (Ollama runs in the background after installation; otherwise `ollama serve`).
-3. `python -m app.server`
-4. Open http://localhost:8000
-
-The first run creates and seeds `ev.db`. To reset, or after upgrading from an older version, delete `ev.db`.
-Another model: `$env:OLLAMA_MODEL="name"`. See `.env.example` for settings (set as environment variables).
-If Ollama is not running, the assistant says so and every other page still works.
-
-## Demo accounts (fictional)
-| User | Password | Role |
+## Features
+| Workflow | On screen | In chat |
 |---|---|---|
-| asha, ravi | demo123 | customer with no history |
-| meena | demo123 | customer with bookings and complaints |
-| admin | admin123 | administrator |
+| Book a vehicle | Search by PIN, date and time | "I need a scooter in 641001 tomorrow from 5 to 6 pm" |
+| Find a battery provider | Search by PIN code | "Find a battery provider in 638001" |
+| Report a problem | Form, then My complaints | "Report a problem with TN38-EV-0007" |
+| Ask about rules | Searchable rule list | "What is the speed limit?" |
+| Reserve a battery | Pick time, review, confirm | "Reserve a battery in 641001 tomorrow 5 to 6 pm" |
 
-PINs: 641001 and 641002 served with providers, 638001 served without a provider, 600001 not served.
-
-## Tests
-    python -m unittest -v
-22 tests. They do not need Ollama; agent tests use a scripted model.
+Extras beyond the core task: admin app with weekly, monthly and yearly graphs, nearby-locations map,
+emergency support, and community spare-battery exchange.
 
 ## Architecture
 ![Architecture](docs/architecture.png)
 
-The browser calls a JSON API. Screens and agents call the same functions in `app/services.py`.
-The model never runs SQL and has no tool that saves.
+The model understands the request and chooses the agent and tool. Application code validates, checks
+permissions and saves. **The model never runs SQL and has no tool that saves.**
 
-| File | Responsibility |
+## Quick start (Windows PowerShell)
+1. Install Python 3.10+ and [Ollama](https://ollama.com).
+2. `ollama pull qwen3.5:4b`
+3. `python setup_db.py` creates `ev.db` with sample data (the server also does this on first run).
+4. `python -m app.server`
+5. Open http://localhost:8000
+
+To start again with fresh data, stop the server and run `python setup_db.py --reset`.
+If Ollama is not running, the assistant says so and every other page still works.
+
+Settings are environment variables, listed in [.env.example](.env.example). The file is an example and is
+not loaded automatically; set a value like this: `$env:OLLAMA_MODEL="name"`.
+
+## Demo accounts (fictional)
+| User | Password | Role | Phone | PIN |
+|---|---|---|---|---|
+| asha | demo123 | customer, no history | 9000000001 | 641001 |
+| ravi | demo123 | customer, no history | 9000000002 | 641001 |
+| meena | demo123 | customer with bookings and complaints | 9000000003 | 641002 |
+| admin | admin123 | administrator and support agent | 9000000009 | 641001 |
+
+PINs: 641001 and 641002 are served with providers, 638001 is served without a provider, 600001 is not served.
+A complaint is accepted only if the phone and PIN code match the signed-in account.
+
+## Documentation
+| Document | Contents |
 |---|---|
-| `app/server.py` | API, sessions, role checks, static files |
-| `app/accounts.py` | Registration, sign-in, profile |
-| `app/services.py` | Booking, battery, complaint and rule logic |
-| `app/admin.py` | Admin management and counts |
-| `app/agents.py` | Supervisor, four agents, tools, confirmation |
-| `app/db.py` | Schema and sample data |
-| `static/` | Customer pages (`app.js`), admin pages (`admin.js`), styles |
+| [Architecture](docs/ARCHITECTURE.md) | Components, agents, tools, confirmation, duplicate prevention, security |
+| [Database](docs/DATABASE.md) | ER diagrams and every table and column |
+| [API](docs/API.md) | All endpoints |
+| [Walkthrough](docs/WALKTHROUGH.md) | The five workflows and the extras, step by step |
+| [Testing](docs/TESTING.md) | Automated tests, manual checks and what is not covered |
 
-**Confirmation:** a prepare step stores a pending action. The Confirm button, or a short "yes" checked by
-code, saves it inside `BEGIN IMMEDIATE` after rechecking availability. Repeating it returns the same ID.
+## Project structure
+    app/        server, agents, business logic, database
+    static/     customer and admin screens (Leaflet is in static/vendor)
+    tests/      30 automated tests
+    docs/       documentation and diagrams
+    setup_db.py creates or resets the database
 
-**Tools:** `search_vehicles`, `get_vehicle_details`, `prepare_vehicle`, `search_providers` (also battery
-inventory and free units), `prepare_battery`, `prepare_complaint` (verifies user and vehicle),
-`get_rules`, `get_my_records`, `cancel_action`, `handoff`. Availability is checked inside prepare and
-again at confirmation; creating a record is done by code, not by a model tool.
+## Tests
+    python -m unittest -v
 
-## Database
-![ER diagram](docs/er-diagram.png)
-
-Ten entities plus `pending_actions` and `chat_messages`. Time zone Asia/Kolkata; currency INR.
-A battery row represents several identical units; free units = total minus overlapping reservations.
-Vehicle slots are created when a booking is confirmed; an admin can add blocked slots.
-
-## Time, suggestions and map
-- Times are shown and picked in 12-hour AM/PM; the database keeps 24-hour `HH:MM` in IST.
-- The assistant shows suggested prompts; **New chat** clears details and any unconfirmed action.
-- **Nearby locations** uses browser location (only when you open or refresh the map) or a PIN code. `POST /api/nearby`
-  returns records ordered by straight-line distance. `latitude` and `longitude` were added to vehicles and providers;
-  an older `ev.db` is upgraded on start. All service coordinates are fictional. The public OpenStreetMap tile server
-  is for light use only and has no guarantee; a production app needs its own tile provider.
-
-## Emergency assistance and community batteries
-- **Emergency support:** call link (set `$env:SUPPORT_PHONE`), breakdown report with location and photo, ticket messages (5 s polling), status set by admins.
-- **Community batteries:** a user registers a spare scooter battery, an admin verifies it, riders within the radius can request it.
-  Accept, confirm (`EBR-` ID), handover by both sides, return, payment mark, feedback, cancel and dispute.
-  Only one request can hold a battery (database unique index). Phones appear only after the rider confirms.
-- Support agents are admin accounts. There is no community sample data: register and verify a battery to demo it.
-  Car batteries cannot be exchanged. Payments happen outside the app; there is no push or SMS notification.
-
-## Walkthrough
-1. Book a vehicle: search, select, review, confirm. In chat: "I need a scooter in 641001 tomorrow".
-2. Find a battery: search 641001, then 638001 and 600001.
-3. Report a problem: review, Edit or Confirm, then track under My complaints.
-4. Rules: search the list, or ask "What is the speed limit?" and "Can I carry pets?".
-5. Reserve a battery: set date and time, Reserve, confirm; free units drop.
-6. Admin: update a complaint or a rule, block a slot, edit stock.
+30 tests. They do not need Ollama, because agent tests use a scripted model.
 
 ## Limitations
-- Replies are slow on a laptop without a strong graphics card; a small model can misroute or word things oddly.
-- The check that the user gave a PIN, date and time is a text pattern, so unusual wording may be asked again.
-- Sessions are in memory. No password reset, rate limiting or HTTPS.
-- Customers cannot cancel a saved booking. No payments or hosting. Laptop location can be inaccurate, and distances are straight-line, not road distance.
+- Replies are slow on a laptop without a strong graphics card. A small model can misroute or word things oddly.
+- The check that the user gave a PIN code, date and time is a text pattern, so unusual wording may be asked again.
+- The safety reply is triggered by keywords such as "accident" or "fire", even inside a general question.
+- A user can make a second identical battery reservation (if units are free) or complaint as a new, separately confirmed action.
+- Customers cannot cancel a saved vehicle booking or battery reservation.
+- Sessions are kept in memory. No password reset, rate limiting or HTTPS. Not prepared for production hosting.
+- No payments. Distances are straight-line, sample coordinates are fictional, and map images need internet.
+
+## Credits
+[Leaflet](https://leafletjs.com) 1.9.4 ([licence](static/vendor/LEAFLET-LICENSE)). Map data © OpenStreetMap contributors.
+The public OpenStreetMap tile server is for light use only.
